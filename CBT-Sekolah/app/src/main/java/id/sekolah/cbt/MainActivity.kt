@@ -58,7 +58,6 @@ import androidx.core.view.WindowInsetsControllerCompat
 import java.net.URI
 import java.util.Locale
 import androidx.activity.OnBackPressedCallback
-import android.widget.Toast
 
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("meg_settings", MODE_PRIVATE) }
