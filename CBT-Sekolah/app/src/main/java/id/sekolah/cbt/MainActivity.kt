@@ -57,6 +57,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.net.URI
 import java.util.Locale
+import androidx.activity.OnBackPressedCallback
+import android.widget.Toast
 
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("meg_settings", MODE_PRIVATE) }
@@ -67,6 +69,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(
+    this,
+    object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            Toast.makeText(
+                this@MainActivity,
+                "Tombol kembali dinonaktifkan selama ujian!",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+)
         // Prevent normal Android screenshots and screen recordings while this app is visible.
         // This is not protection against a second camera/device.
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
