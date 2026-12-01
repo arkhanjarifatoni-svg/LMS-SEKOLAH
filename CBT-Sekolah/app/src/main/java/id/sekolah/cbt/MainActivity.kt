@@ -350,8 +350,8 @@ private fun MoodleBrowserScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(Modifier.weight(1f)) {
-                Text("MOODLE EXAM GUARD", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                Text(Uri.parse(currentUrl).host ?: "Moodle", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                Text("EXAM CBT GUARD", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Text(Uri.parse(currentUrl).host ?: "Exam Platform", style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
             TextButton(onClick = onExit) { Text("Akhiri / Exit") }
         }
