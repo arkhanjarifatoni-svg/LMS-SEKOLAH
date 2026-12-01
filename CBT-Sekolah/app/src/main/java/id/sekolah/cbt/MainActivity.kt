@@ -96,7 +96,7 @@ class MainActivity : ComponentActivity() {
                         onOpen = { url, extra ->
                             val parsed = validateMoodleUrl(url)
                             if (parsed == null) {
-                                Toast.makeText(this, "Gunakan URL Moodle HTTPS yang valid / Enter a valid HTTPS Moodle URL", Toast.LENGTH_LONG).show()
+                                Toast.makeText(this, "Alamat ujian tidak valid / Enter a valid exam URL", Toast.LENGTH_LONG).show()
                             } else {
                                 val extras = parseExtraHosts(extra)
                                 if (extras == null) {
@@ -136,7 +136,8 @@ class MainActivity : ComponentActivity() {
     }
 
 
-    private fun validateMoodleUrl(raw: String): URI? = try {
+
+private fun validateMoodleUrl(raw: String): URI? = try {
     val uri = URI(raw.trim())
 
     val validScheme =
@@ -154,9 +155,10 @@ class MainActivity : ComponentActivity() {
     } else {
         null
     }
-    } catch (_: Exception) {
+} catch (_: Exception) {
     null
-    }
+}
+
 
 
     private fun parseExtraHosts(raw: String): Set<String>? {
@@ -403,7 +405,7 @@ private fun MoodleBrowserScreen(
                         @Deprecated("Deprecated in Android API")
                         override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
                             val uri = Uri.parse(url)
-                            val allowed = uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() && isHostAllowed(uri.host!!)
+                            val allowed = (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) && !uri.host.isNullOrBlank() && isHostAllowed(uri.host!!)
                             if (!allowed) {
                                 blockedMessage = "Navigasi eksternal diblokir / External navigation blocked"
                                 return true
