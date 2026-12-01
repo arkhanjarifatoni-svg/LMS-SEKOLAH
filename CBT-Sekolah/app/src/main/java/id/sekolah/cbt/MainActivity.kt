@@ -236,6 +236,7 @@ private fun ExamGuardApp(
     }
 }
 
+
 @Composable
 private fun SetupScreen(
     url: String,
@@ -246,49 +247,82 @@ private fun SetupScreen(
     onConnect: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.Center
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("◈  MOODLE EXAM GUARD", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(
+            "EXAM CBT GUARD",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary
+        )
+
         Spacer(Modifier.height(8.dp))
-        Text("Secure examination browser", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Text("Browser ujian aman untuk Moodle", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(28.dp))
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-            Column(Modifier.padding(18.dp)) {
-                Text("Hubungkan server Moodle / Connect Moodle", fontWeight = FontWeight.SemiBold)
+
+        Text(
+            "Ujian lebih fokus. Akses lebih terarah.",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+
+        Text(
+            "Secure exam browser for your school platform",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(Modifier.height(32.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant
+            )
+        ) {
+            Column(Modifier.padding(20.dp)) {
+                Text(
+                    "Masukkan alamat ujian",
+                    fontWeight = FontWeight.SemiBold
+                )
+
                 Spacer(Modifier.height(12.dp))
+
                 OutlinedTextField(
                     value = url,
                     onValueChange = onUrlChange,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("URL Moodle (HTTPS)") },
-                    placeholder = { Text("https://moodle.sekolah.sch.id") },
+                    label = { Text("Alamat ujian / Exam URL") },
+                    placeholder = {
+                        Text("https://ujian.sekolah.sch.id")
+                    },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri
+                    )
                 )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = extraHosts,
-                    onValueChange = onExtraHostsChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Domain tambahan (opsional) / Extra trusted hosts") },
-                    placeholder = { Text("login.sekolah.sch.id, sso.sekolah.sch.id") },
-                    minLines = 2
-                )
-                Spacer(Modifier.height(16.dp))
-                Button(onClick = onConnect, modifier = Modifier.fillMaxWidth()) {
-                    Text("HUBUNGKAN / CONNECT")
+
+                Spacer(Modifier.height(20.dp))
+
+                Button(
+                    onClick = onConnect,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("MULAI UJIAN / START EXAM")
                 }
             }
         }
-        Spacer(Modifier.height(16.dp))
-        Text("Keamanan / Security", fontWeight = FontWeight.SemiBold)
-        Text("• HTTPS only and trusted-domain allowlist\n• No browser tabs or external browsing\n• Android Back is blocked while browsing\n• Screenshot protection enabled\n• App background events are counted locally", style = MaterialTheme.typography.bodySmall)
-        Spacer(Modifier.height(12.dp))
-        Text("Pelanggaran lokal tercatat / Local background events: $violationCount", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(12.dp))
-        Text("Gratis • Tanpa iklan / Free • No ads", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+
+        Spacer(Modifier.height(24.dp))
+
+        Text(
+            "Gratis • Tanpa iklan / Free • No ads",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
