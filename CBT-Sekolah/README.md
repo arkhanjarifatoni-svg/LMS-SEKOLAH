@@ -1,4 +1,4 @@
-# Exsam Guard 2.0
+# Exam Guard 2.0
 
 Free, ad-free Android examination browser companion for CBT. Kotlin + Jetpack Compose + Android WebView.
 
