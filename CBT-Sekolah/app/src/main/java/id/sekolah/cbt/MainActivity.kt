@@ -462,7 +462,7 @@ private fun SetupScreen(
             LogoBadge(96)
             Spacer(Modifier.height(22.dp))
             Text(
-                "EXAM CBT GUARD",
+                "EXAM CBT",
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 3.sp,
@@ -539,7 +539,7 @@ private fun SetupScreen(
 
             Spacer(Modifier.height(24.dp))
             Text(
-                "Gratis • Tanpa iklan",
+                "Berani Jujur • Berani Bertanggung Jawab",
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White.copy(alpha = 0.7f)
             )
@@ -615,7 +615,7 @@ private fun ExamBrowserScreen(
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    "EXAM CBT GUARD",
+                    "EXAM CBT",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.5.sp,
