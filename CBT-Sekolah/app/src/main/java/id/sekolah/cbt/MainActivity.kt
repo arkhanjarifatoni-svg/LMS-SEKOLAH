@@ -1,10 +1,14 @@
 package id.sekolah.cbt
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.app.AlertDialog
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Bundle
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
@@ -12,13 +16,18 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.net.http.SslError
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,19 +35,30 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,76 +67,142 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.net.URI
 import java.util.Locale
-import androidx.activity.OnBackPressedCallback
+import kotlinx.coroutines.delay
+
+/**
+ * true  = ujian hanya tampil jika layar sudah "disematkan" (Home & Recents terkunci).
+ * false = ujian tetap bisa dibuka walau penguncian layar tidak aktif.
+ */
+private const val WAJIB_KUNCI_LAYAR = true
+
+private val Navy = Color(0xFF0B1B4D)
+private val Blue = Color(0xFF2563EB)
+private val DeepBlue = Color(0xFF1E40AF)
+private val BarColor = Color(0xFF0F172A)
+
+private val GuardColors = lightColorScheme(
+    primary = Blue,
+    onPrimary = Color.White,
+    background = Color(0xFFF8FAFC),
+    onBackground = Color(0xFF0F172A),
+    surface = Color.White,
+    onSurface = Color(0xFF0F172A),
+    onSurfaceVariant = Color(0xFF64748B),
+    outline = Color(0xFFCBD5E1),
+    outlineVariant = Color(0xFFE2E8F0),
+    error = Color(0xFFDC2626),
+)
 
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("meg_settings", MODE_PRIVATE) }
     private var browserOpen by mutableStateOf(false)
-    private var violations by mutableIntStateOf(0)
+    private var pinned by mutableStateOf(false)
+    private var startUrl by mutableStateOf("")
     private var activeWebView: WebView? = null
-    private var allowedHosts: Set<String> = emptySet()
+    private var allowedBases: Set<String> = emptySet()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         onBackPressedDispatcher.addCallback(
-    this,
-    object : OnBackPressedCallback(true) {
-        override fun handleOnBackPressed() {
-            Toast.makeText(
-                this@MainActivity,
-                "Tombol kembali dinonaktifkan selama ujian!",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-    }
-)
-        // Prevent normal Android screenshots and screen recordings while this app is visible.
-        // This is not protection against a second camera/device.
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (browserOpen) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Tombol kembali dinonaktifkan selama ujian",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        finish()
+                    }
+                }
+            }
+        )
+
+        // Blokir screenshot & rekam layar biasa saat aplikasi tampil.
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        violations = prefs.getInt("local_violations", 0)
+
+        // Tampilan penuh layar; ikon status bar putih di atas latar biru gelap.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+
+        val savedUrl = prefs.getString("exam_url", null)
+            ?: prefs.getString("moodle_url", "")
+            ?: ""
 
         setContent {
-            MaterialTheme {
+            MaterialTheme(colorScheme = GuardColors) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     ExamGuardApp(
-                        initialUrl = prefs.getString("moodle_url", "") ?: "",
-                        initialExtraHosts = prefs.getString("extra_hosts", "") ?: "",
+                        initialUrl = savedUrl,
+                        startUrl = startUrl,
                         browserOpen = browserOpen,
-                        violationCount = violations,
-                        onOpen = { url, extra ->
-                            val parsed = validateMoodleUrl(url)
+                        pinned = pinned,
+                        onOpen = { input ->
+                            val parsed = normalizeUrl(input)
                             if (parsed == null) {
-                                Toast.makeText(this, "Alamat ujian tidak valid / Enter a valid exam URL", Toast.LENGTH_LONG).show()
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Alamat ujian tidak valid",
+                                    Toast.LENGTH_LONG
+                                ).show()
                             } else {
-                                val extras = parseExtraHosts(extra)
-                                if (extras == null) {
-                                    Toast.makeText(this, "Domain tambahan tidak valid / Invalid additional domain", Toast.LENGTH_LONG).show()
-                                } else {
-                                    allowedHosts = extras + parsed.host.lowercase(Locale.ROOT)
-                                    prefs.edit().putString("moodle_url", parsed.toString())
-                                        .putString("extra_hosts", extra).apply()
-                                    browserOpen = true
-                                    enterImmersiveMode()
-                                }
+                                allowedBases = trustedBases(parsed.host)
+                                prefs.edit().putString("exam_url", parsed.toString()).apply()
+                                startUrl = parsed.toString()
+                                browserOpen = true
+                                enterImmersiveMode()
+                                startExamLock()
+                                refreshPinned()
                             }
                         },
                         onExit = { confirmExitExam() },
+                        onRequestPin = { startExamLock() },
+                        onCheckPin = { refreshPinned() },
                         onWebViewCreated = { activeWebView = it },
                         onWebViewDestroyed = { if (activeWebView === it) activeWebView = null },
-                        isHostAllowed = { host -> host.lowercase(Locale.ROOT) in allowedHosts }
+                        isHostAllowed = { host -> isHostAllowed(host) }
                     )
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (browserOpen) {
+            refreshPinned()
+            // Jika kunci layar terlepas, minta lagi agar tombol Home tetap nonaktif.
+            if (!isPinned()) startExamLock()
         }
     }
 
@@ -127,65 +213,102 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && browserOpen) enterImmersiveMode()
+        if (hasFocus && browserOpen) {
+            enterImmersiveMode()
+            refreshPinned()
+        }
     }
 
     private fun recordViolation() {
-        violations += 1
-        prefs.edit().putInt("local_violations", violations).apply()
+        val count = prefs.getInt("local_violations", 0) + 1
+        prefs.edit().putInt("local_violations", count).apply()
     }
 
+    // ---- Penguncian layar (menonaktifkan Home & Recents) ----
 
-
-private fun validateMoodleUrl(raw: String): URI? = try {
-    val uri = URI(raw.trim())
-
-    val validScheme =
-        uri.scheme.equals("https", true) ||
-        uri.scheme.equals("http", true)
-
-    if (
-        validScheme &&
-        !uri.host.isNullOrBlank() &&
-        uri.userInfo == null &&
-        uri.query == null &&
-        uri.fragment == null
-    ) {
-        uri
-    } else {
-        null
-    }
-} catch (_: Exception) {
-    null
-}
-
-
-
-    private fun parseExtraHosts(raw: String): Set<String>? {
-        if (raw.isBlank()) return emptySet()
-        val hosts = raw.split(',', '\n').map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotBlank() }
-        val valid = hosts.all { host ->
-            host.length <= 253 && host.matches(Regex("(?i)^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$")) &&
-                !host.contains("..") && !host.startsWith(".") && !host.endsWith(".")
+    private fun startExamLock() {
+        try {
+            startLockTask()
+        } catch (_: Exception) {
         }
-        return if (valid) hosts.toSet() else null
+    }
+
+    private fun stopExamLock() {
+        try {
+            stopLockTask()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun isPinned(): Boolean {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        return am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE
+    }
+
+    private fun refreshPinned() {
+        pinned = !WAJIB_KUNCI_LAYAR || isPinned()
+    }
+
+    // ---- Validasi alamat & domain ----
+
+    private fun normalizeUrl(raw: String): URI? {
+        var text = raw.trim()
+        if (text.isEmpty()) return null
+        if (!text.contains("://")) text = "https://$text"
+        return try {
+            val uri = URI(text)
+            val okScheme = uri.scheme.equals("https", true) || uri.scheme.equals("http", true)
+            if (okScheme && !uri.host.isNullOrBlank() && uri.userInfo == null) uri else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private val multiPartSuffixes = setOf(
+        "sch.id", "co.id", "ac.id", "go.id", "or.id", "web.id", "my.id", "net.id",
+        "mil.id", "desa.id", "biz.id", "co.uk", "com.au"
+    )
+
+    private fun baseDomain(host: String): String {
+        val h = host.lowercase(Locale.ROOT)
+        val isIp = h.contains(':') || h.matches(Regex("^\\d{1,3}(\\.\\d{1,3}){3}$"))
+        if (isIp) return h
+        val parts = h.split('.')
+        if (parts.size <= 2) return h
+        val lastTwo = parts.takeLast(2).joinToString(".")
+        return if (lastTwo in multiPartSuffixes) parts.takeLast(3).joinToString(".") else lastTwo
+    }
+
+    // Domain yang boleh dibuka: domain utama beserta subdomainnya (misal halaman login SSO).
+    private fun trustedBases(host: String): Set<String> {
+        val base = baseDomain(host)
+        return if (base == "google.com" || base == "forms.gle") {
+            setOf("google.com", "forms.gle")
+        } else {
+            setOf(base)
+        }
+    }
+
+    private fun isHostAllowed(host: String): Boolean {
+        val h = host.lowercase(Locale.ROOT)
+        return allowedBases.any { h == it || h.endsWith(".$it") }
     }
 
     private fun confirmExitExam() {
         AlertDialog.Builder(this)
-            .setTitle("Akhiri sesi? / End session?")
-            .setMessage("Kembali ke halaman pengaturan akan meninggalkan halaman Moodle. Pastikan jawaban sudah tersimpan. / Returning to setup leaves Moodle. Make sure your answers are saved.")
-            .setNegativeButton("Lanjut ujian / Continue") { dialog, _ -> dialog.dismiss() }
-            .setPositiveButton("Akhiri / End") { _, _ ->
+            .setTitle("Akhiri ujian?")
+            .setMessage("Anda akan meninggalkan halaman ujian. Pastikan jawaban sudah tersimpan.")
+            .setNegativeButton("Lanjutkan") { dialog, _ -> dialog.dismiss() }
+            .setPositiveButton("Akhiri") { _, _ ->
                 activeWebView?.stopLoading()
                 browserOpen = false
-                allowedHosts = emptySet()
+                allowedBases = emptySet()
+                stopExamLock()
                 leaveImmersiveMode()
             }.show()
     }
 
     private fun enterImmersiveMode() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).let { controller ->
             controller.hide(WindowInsetsCompat.Type.systemBars())
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -193,7 +316,6 @@ private fun validateMoodleUrl(raw: String): URI? = try {
     }
 
     private fun leaveImmersiveMode() {
-        WindowCompat.setDecorFitsSystemWindows(window, true)
         WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
     }
 }
@@ -201,36 +323,41 @@ private fun validateMoodleUrl(raw: String): URI? = try {
 @Composable
 private fun ExamGuardApp(
     initialUrl: String,
-    initialExtraHosts: String,
+    startUrl: String,
     browserOpen: Boolean,
-    violationCount: Int,
-    onOpen: (String, String) -> Unit,
+    pinned: Boolean,
+    onOpen: (String) -> Unit,
     onExit: () -> Unit,
+    onRequestPin: () -> Unit,
+    onCheckPin: () -> Unit,
     onWebViewCreated: (WebView) -> Unit,
     onWebViewDestroyed: (WebView) -> Unit,
     isHostAllowed: (String) -> Boolean,
 ) {
     var url by rememberSaveable { mutableStateOf(initialUrl) }
-    var extraHosts by rememberSaveable { mutableStateOf(initialExtraHosts) }
 
-    BackHandler(enabled = browserOpen) {
-        // Back navigation is handled by the browser's own controls, not Android Back.
-        // This avoids accidentally leaving an active Moodle quiz attempt.
+    // Selama ujian, cek terus apakah penguncian layar masih aktif.
+    LaunchedEffect(browserOpen) {
+        if (browserOpen) {
+            while (true) {
+                onCheckPin()
+                delay(600)
+            }
+        }
     }
 
     if (!browserOpen) {
         SetupScreen(
             url = url,
             onUrlChange = { url = it },
-            extraHosts = extraHosts,
-            onExtraHostsChange = { extraHosts = it },
-            violationCount = violationCount,
-            onConnect = { onOpen(url, extraHosts) }
+            onConnect = { onOpen(url) }
         )
     } else {
-        MoodleBrowserScreen(
-            startUrl = url,
+        ExamBrowserScreen(
+            startUrl = startUrl,
+            pinned = pinned,
             onExit = onExit,
+            onRequestPin = onRequestPin,
             onWebViewCreated = onWebViewCreated,
             onWebViewDestroyed = onWebViewDestroyed,
             isHostAllowed = isHostAllowed,
@@ -238,101 +365,235 @@ private fun ExamGuardApp(
     }
 }
 
+@Composable
+private fun ShieldLogo(
+    modifier: Modifier = Modifier,
+    shieldColor: Color = Blue,
+    checkColor: Color = Color.White
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val shield = Path().apply {
+            moveTo(w * 0.5f, 0f)
+            lineTo(w * 0.92f, h * 0.16f)
+            lineTo(w * 0.92f, h * 0.50f)
+            cubicTo(w * 0.92f, h * 0.76f, w * 0.72f, h * 0.92f, w * 0.5f, h)
+            cubicTo(w * 0.28f, h * 0.92f, w * 0.08f, h * 0.76f, w * 0.08f, h * 0.50f)
+            lineTo(w * 0.08f, h * 0.16f)
+            close()
+        }
+        drawPath(path = shield, color = shieldColor)
+        val check = Path().apply {
+            moveTo(w * 0.32f, h * 0.50f)
+            lineTo(w * 0.45f, h * 0.63f)
+            lineTo(w * 0.69f, h * 0.37f)
+        }
+        drawPath(
+            path = check,
+            color = checkColor,
+            style = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+@Composable
+private fun LogoBadge(diameter: Int) {
+    Box(
+        modifier = Modifier
+            .size(diameter.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.14f))
+            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        ShieldLogo(
+            modifier = Modifier.size((diameter * 0.55f).dp),
+            shieldColor = Color.White,
+            checkColor = DeepBlue
+        )
+    }
+}
+
+@Composable
+private fun GradientBackground(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Navy, DeepBlue, Blue)))
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawCircle(
+                color = Color.White.copy(alpha = 0.06f),
+                radius = size.width * 0.6f,
+                center = Offset(size.width * 0.95f, size.height * 0.05f)
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.05f),
+                radius = size.width * 0.45f,
+                center = Offset(0f, size.height * 0.40f)
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.04f),
+                radius = size.width * 0.5f,
+                center = Offset(size.width, size.height * 0.95f)
+            )
+        }
+        content()
+    }
+}
 
 @Composable
 private fun SetupScreen(
     url: String,
     onUrlChange: (String) -> Unit,
-    extraHosts: String,
-    onExtraHostsChange: (String) -> Unit,
-    violationCount: Int,
     onConnect: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            "EXAM CBT GUARD",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        Text(
-            "Ujian lebih fokus. Akses lebih terarah.",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
-        )
-
-        Text(
-            "Secure exam browser for your school platform",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        Spacer(Modifier.height(32.dp))
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant
-            )
+    GradientBackground {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Column(Modifier.padding(20.dp)) {
-                Text(
-                    "Masukkan alamat ujian",
-                    fontWeight = FontWeight.SemiBold
-                )
+            LogoBadge(96)
+            Spacer(Modifier.height(22.dp))
+            Text(
+                "EXAM CBT GUARD",
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 3.sp,
+                color = Color.White
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Ujian lebih fokus. Akses lebih terarah.",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                color = Color.White.copy(alpha = 0.95f)
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Secure exam browser for your school platform",
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+                color = Color.White.copy(alpha = 0.65f)
+            )
+            Spacer(Modifier.height(32.dp))
 
-                Spacer(Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = onUrlChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Alamat ujian / Exam URL") },
-                    placeholder = {
-                        Text("https://ujian.sekolah.sch.id")
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Uri
+            Card(
+                modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
+            ) {
+                Column(Modifier.padding(24.dp)) {
+                    Text(
+                        "Mulai Ujian",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
                     )
-                )
-
-                Spacer(Modifier.height(20.dp))
-
-                Button(
-                    onClick = onConnect,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("MULAI UJIAN / START EXAM")
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Masukkan alamat ujian dari sekolah Anda",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    OutlinedTextField(
+                        value = url,
+                        onValueChange = onUrlChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        label = { Text("Alamat ujian") },
+                        placeholder = { Text("https://ujian.sekolah.sch.id") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Go
+                        ),
+                        keyboardActions = KeyboardActions(onGo = { if (url.isNotBlank()) onConnect() }),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Blue,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedContainerColor = Color(0xFFF8FAFC),
+                            unfocusedContainerColor = Color(0xFFF8FAFC)
+                        )
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Button(
+                        onClick = onConnect,
+                        enabled = url.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Text("MULAI UJIAN", fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                    }
                 }
             }
+
+            Spacer(Modifier.height(24.dp))
+            Text(
+                "Gratis • Tanpa iklan",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.7f)
+            )
         }
+    }
+}
 
-        Spacer(Modifier.height(24.dp))
-
-        Text(
-            "Gratis • Tanpa iklan / Free • No ads",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+@Composable
+private fun LockOverlay(onRequestPin: () -> Unit) {
+    GradientBackground {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) { }
+                .padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            LogoBadge(88)
+            Spacer(Modifier.height(24.dp))
+            Text(
+                "Penguncian layar diperlukan",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                color = Color.White
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Ketuk AKTIFKAN, lalu pilih Mulai pada kotak konfirmasi Android agar tombol Home terkunci selama ujian.",
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                color = Color.White.copy(alpha = 0.8f)
+            )
+            Spacer(Modifier.height(28.dp))
+            Button(
+                onClick = onRequestPin,
+                modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = DeepBlue)
+            ) {
+                Text("AKTIFKAN", fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            }
+        }
     }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun MoodleBrowserScreen(
+private fun ExamBrowserScreen(
     startUrl: String,
+    pinned: Boolean,
     onExit: () -> Unit,
+    onRequestPin: () -> Unit,
     onWebViewCreated: (WebView) -> Unit,
     onWebViewDestroyed: (WebView) -> Unit,
     isHostAllowed: (String) -> Boolean,
@@ -343,91 +604,160 @@ private fun MoodleBrowserScreen(
     var blockedMessage by remember { mutableStateOf("") }
     var webView by remember { mutableStateOf<WebView?>(null) }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(BarColor).systemBarsPadding()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            ShieldLogo(Modifier.size(24.dp), shieldColor = Color.White, checkColor = BarColor)
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text("EXAM CBT GUARD", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                Text(Uri.parse(currentUrl).host ?: "Exam Platform", style = MaterialTheme.typography.labelSmall, maxLines = 1)
-            }
-            TextButton(onClick = onExit) { Text("Akhiri / Exit") }
-        }
-        if (progress in 1..99) {
-            androidx.compose.material3.LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
-        }
-        if (blockedMessage.isNotBlank()) {
-            Text(blockedMessage, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-        }
-        AndroidView(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    webView = this
-                    onWebViewCreated(this)
-                    settings.javaScriptEnabled = true // Moodle requires JavaScript for normal operation.
-                    settings.domStorageEnabled = true
-                    settings.databaseEnabled = true
-                    settings.loadsImagesAutomatically = true
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    settings.allowFileAccess = false
-                    settings.allowContentAccess = false
-                    settings.javaScriptCanOpenWindowsAutomatically = false
-                    settings.setSupportMultipleWindows(false)
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                        settings.safeBrowsingEnabled = true
-                    }
-                    settings.cacheMode = WebSettings.LOAD_DEFAULT
-                    CookieManager.getInstance().setAcceptCookie(true)
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
-                    isLongClickable = false
-                    setOnLongClickListener { true }
-
-                    webChromeClient = object : WebChromeClient() {
-                        override fun onProgressChanged(view: WebView?, newProgress: Int) { progress = newProgress }
-                        override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean = false
-                    }
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                            val uri = request.url
-                            val allowed = (uri.scheme.equals("https", true) ||uri.scheme.equals("http", true)) && !uri.host.isNullOrBlank() && isHostAllowed(uri.host!!)
-                            if (!allowed) {
-                                blockedMessage = "Navigasi eksternal diblokir / External navigation blocked"
-                                Toast.makeText(context, blockedMessage, Toast.LENGTH_SHORT).show()
-                                return true
-                            }
-                            blockedMessage = ""
-                            return false
-                        }
-
-                        @Deprecated("Deprecated in Android API")
-                        override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
-                            val uri = Uri.parse(url)
-                            val allowed = (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) && !uri.host.isNullOrBlank() && isHostAllowed(uri.host!!)
-                            if (!allowed) {
-                                blockedMessage = "Navigasi eksternal diblokir / External navigation blocked"
-                                return true
-                            }
-                            return false
-                        }
-
-                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                            super.onPageStarted(view, url, favicon)
-                            if (url != null) currentUrl = url
-                        }
-
-                        override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
-                            handler?.cancel() // Never bypass invalid TLS certificates.
-                            blockedMessage = "Sertifikat HTTPS tidak valid / Invalid HTTPS certificate"
-                        }
-                    }
-                    loadUrl(startUrl)
+                Text(
+                    "EXAM CBT GUARD",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp,
+                    color = Color.White
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF22C55E))
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        Uri.parse(currentUrl).host ?: "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF94A3B8),
+                        maxLines = 1
+                    )
                 }
-            },
-            update = { }
-        )
+            }
+            OutlinedButton(
+                onClick = onExit,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                modifier = Modifier.height(34.dp)
+            ) {
+                Text("Akhiri", fontSize = 13.sp)
+            }
+        }
+
+        Box(Modifier.fillMaxWidth().height(4.dp).background(BarColor)) {
+            if (progress in 1..99) {
+                LinearProgressIndicator(
+                    progress = { progress / 100f },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Color(0xFF60A5FA),
+                    trackColor = Color(0xFF1E293B)
+                )
+            }
+        }
+
+        if (blockedMessage.isNotBlank()) {
+            Text(
+                blockedMessage,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF7F1D1D))
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        webView = this
+                        onWebViewCreated(this)
+                        settings.javaScriptEnabled = true // Dibutuhkan oleh platform ujian berbasis web.
+                        settings.domStorageEnabled = true
+                        settings.databaseEnabled = true
+                        settings.loadsImagesAutomatically = true
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.javaScriptCanOpenWindowsAutomatically = false
+                        settings.setSupportMultipleWindows(false)
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                            settings.safeBrowsingEnabled = true
+                        }
+                        settings.cacheMode = WebSettings.LOAD_DEFAULT
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+                        isLongClickable = false
+                        setOnLongClickListener { true }
+
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                progress = newProgress
+                            }
+
+                            override fun onCreateWindow(
+                                view: WebView?,
+                                isDialog: Boolean,
+                                isUserGesture: Boolean,
+                                resultMsg: android.os.Message?
+                            ): Boolean = false
+                        }
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                val uri = request.url
+                                val allowed = (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) &&
+                                    !uri.host.isNullOrBlank() && isHostAllowed(uri.host!!)
+                                if (!allowed) {
+                                    blockedMessage = "Halaman di luar ujian diblokir"
+                                    Toast.makeText(context, blockedMessage, Toast.LENGTH_SHORT).show()
+                                    return true
+                                }
+                                blockedMessage = ""
+                                return false
+                            }
+
+                            @Deprecated("Deprecated in Android API")
+                            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+                                val uri = Uri.parse(url)
+                                val allowed = (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) &&
+                                    !uri.host.isNullOrBlank() && isHostAllowed(uri.host!!)
+                                if (!allowed) {
+                                    blockedMessage = "Halaman di luar ujian diblokir"
+                                    return true
+                                }
+                                return false
+                            }
+
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                super.onPageStarted(view, url, favicon)
+                                if (url != null) currentUrl = url
+                            }
+
+                            override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                                handler?.cancel() // Jangan pernah melewati sertifikat HTTPS yang tidak valid.
+                                blockedMessage = "Sertifikat HTTPS tidak valid"
+                            }
+                        }
+                        loadUrl(startUrl)
+                    }
+                },
+                update = { view ->
+                    // Sembunyikan ujian jika penguncian layar terlepas.
+                    view.visibility = if (pinned) View.VISIBLE else View.INVISIBLE
+                }
+            )
+
+            if (!pinned) {
+                LockOverlay(onRequestPin = onRequestPin)
+            }
+        }
     }
 
     DisposableEffect(Unit) {
