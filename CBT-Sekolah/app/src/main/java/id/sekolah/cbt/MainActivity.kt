@@ -24,6 +24,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -97,6 +99,25 @@ import kotlinx.coroutines.delay
  */
 private const val WAJIB_KUNCI_LAYAR = true
 
+/**
+ * PIN pengawas: 4 angka, berbeda untuk setiap HARI dalam seminggu (Senin sampai Minggu).
+ * PIN dihitung dari kunci rahasia di bawah ini. Nilainya harus SAMA dengan RAHASIA
+ * di file pin-pengawas.html. Ganti dengan teks acak milik sekolah Anda sendiri.
+ * Cara membuka dialog PIN: ketuk tulisan "EXAM CBT" di bilah atas 7 kali dengan cepat.
+ */
+private const val RAHASIA_PIN = "a26a55ae85aa903d7374"
+
+/** Zona waktu sekolah untuk menentukan "hari ini": Asia/Jakarta (WIB), Asia/Makassar (WITA), Asia/Jayapura (WIT). */
+private const val ZONA_WAKTU = "Asia/Jakarta"
+
+/**
+ * Daftar potongan alamat halaman yang menandakan siswa SUDAH mengirim jawaban.
+ * Jika alamat halaman (jalur + parameter) mengandung salah satu teks ini, ujian dianggap selesai
+ * dan siswa bisa menutup aplikasi sendiri. Moodle ditangani khusus di checkExamFinished().
+ * Tambahkan pola untuk aplikasi CBT sekolah Anda, misalnya "/ujian/selesai".
+ */
+private val POLA_SELESAI = listOf("/formResponse")
+
 private val Navy = Color(0xFF0B1B4D)
 private val Blue = Color(0xFF2563EB)
 private val DeepBlue = Color(0xFF1E40AF)
@@ -119,6 +140,10 @@ class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("meg_settings", MODE_PRIVATE) }
     private var browserOpen by mutableStateOf(false)
     private var pinned by mutableStateOf(false)
+    private var examDone by mutableStateOf(false)
+    private var activeAttemptId: String? = null
+    private var pinSalah = 0
+    private var pinTerkunciSampai = 0L
     private var startUrl by mutableStateOf("")
     private var activeWebView: WebView? = null
     private var allowedBases: Set<String> = emptySet()
@@ -130,7 +155,7 @@ class MainActivity : ComponentActivity() {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (browserOpen) {
+                    if (browserOpen && !examDone) {
                         Toast.makeText(
                             this@MainActivity,
                             "Tombol kembali dinonaktifkan selama ujian",
@@ -155,9 +180,7 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightNavigationBars = false
         }
 
-        val savedUrl = prefs.getString("exam_url", null)
-            ?: prefs.getString("moodle_url", "")
-            ?: ""
+        val savedUrl = prefs.getString("exam_url", "") ?: ""
 
         setContent {
             MaterialTheme(colorScheme = GuardColors) {
@@ -167,6 +190,7 @@ class MainActivity : ComponentActivity() {
                         startUrl = startUrl,
                         browserOpen = browserOpen,
                         pinned = pinned,
+                        examDone = examDone,
                         onOpen = { input ->
                             val parsed = normalizeUrl(input)
                             if (parsed == null) {
@@ -179,6 +203,8 @@ class MainActivity : ComponentActivity() {
                                 allowedBases = trustedBases(parsed.host)
                                 prefs.edit().putString("exam_url", parsed.toString()).apply()
                                 startUrl = parsed.toString()
+                                examDone = false
+                                activeAttemptId = null
                                 browserOpen = true
                                 enterImmersiveMode()
                                 startExamLock()
@@ -188,6 +214,8 @@ class MainActivity : ComponentActivity() {
                         onExit = { confirmExitExam() },
                         onRequestPin = { startExamLock() },
                         onCheckPin = { refreshPinned() },
+                        onPageUrl = { checkExamFinished(it) },
+                        onCloseApp = { finishAndRemoveTask() },
                         onWebViewCreated = { activeWebView = it },
                         onWebViewDestroyed = { if (activeWebView === it) activeWebView = null },
                         isHostAllowed = { host -> isHostAllowed(host) }
@@ -199,7 +227,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (browserOpen) {
+        if (examActive) {
             refreshPinned()
             // Jika kunci layar terlepas, minta lagi agar tombol Home tetap nonaktif.
             if (!isPinned()) startExamLock()
@@ -208,15 +236,67 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (browserOpen) recordViolation()
+        if (examActive) recordViolation()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && browserOpen) {
+        if (hasFocus && examActive) {
             enterImmersiveMode()
             refreshPinned()
         }
+    }
+
+    private val examActive: Boolean
+        get() = browserOpen && !examDone
+
+    // ---- Deteksi ujian selesai (siswa keluar sendiri tanpa PIN) ----
+
+    private fun checkExamFinished(url: String?) {
+        if (url == null || examDone || !browserOpen) return
+        val uri = Uri.parse(url)
+        val path = uri.path ?: return
+        val attempt = uri.getQueryParameter("attempt")
+        when {
+            // Moodle: catat nomor percobaan yang sedang dikerjakan.
+            path.endsWith("/mod/quiz/attempt.php") || path.endsWith("/mod/quiz/summary.php") -> {
+                if (!attempt.isNullOrBlank()) activeAttemptId = attempt
+            }
+            // Moodle: halaman hasil dari percobaan yang SAMA berarti jawaban sudah dikirim.
+            path.endsWith("/mod/quiz/review.php") -> {
+                if (!attempt.isNullOrBlank() && attempt == activeAttemptId) finishExam()
+            }
+            // Aplikasi CBT lain (termasuk Google Form): cocokkan dengan POLA_SELESAI.
+            else -> {
+                val query = uri.query
+                val alamat = if (query.isNullOrEmpty()) path else "$path?$query"
+                if (POLA_SELESAI.any { alamat.contains(it, ignoreCase = true) }) finishExam()
+            }
+        }
+    }
+
+    private fun finishExam() {
+        examDone = true
+        allowedBases = emptySet()
+        stopExamLock()
+        leaveImmersiveMode()
+    }
+
+    // ---- PIN pengawas harian ----
+
+    private fun pinHariIni(): String {
+        // 1 = Minggu, 2 = Senin, ... 7 = Sabtu
+        val hari = java.util.Calendar
+            .getInstance(java.util.TimeZone.getTimeZone(ZONA_WAKTU), Locale.US)
+            .get(java.util.Calendar.DAY_OF_WEEK)
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(javax.crypto.spec.SecretKeySpec(RAHASIA_PIN.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        val h = mac.doFinal("hari-$hari".toByteArray(Charsets.UTF_8))
+        val n = ((h[0].toInt() and 0x7f) shl 24) or
+            ((h[1].toInt() and 0xff) shl 16) or
+            ((h[2].toInt() and 0xff) shl 8) or
+            (h[3].toInt() and 0xff)
+        return (n % 10000).toString().padStart(4, '0')
     }
 
     private fun recordViolation() {
@@ -295,16 +375,38 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun confirmExitExam() {
+        val pinInput = android.widget.EditText(this).apply {
+            hint = "PIN pengawas"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        }
         AlertDialog.Builder(this)
-            .setTitle("Akhiri ujian?")
-            .setMessage("Anda akan meninggalkan halaman ujian. Pastikan jawaban sudah tersimpan.")
-            .setNegativeButton("Lanjutkan") { dialog, _ -> dialog.dismiss() }
+            .setTitle("Khusus pengawas")
+            .setMessage("Masukkan PIN untuk mengakhiri ujian.")
+            .setView(pinInput)
+            .setNegativeButton("Batal") { dialog, _ -> dialog.dismiss() }
             .setPositiveButton("Akhiri") { _, _ ->
-                activeWebView?.stopLoading()
-                browserOpen = false
-                allowedBases = emptySet()
-                stopExamLock()
-                leaveImmersiveMode()
+                val sekarang = System.currentTimeMillis()
+                if (sekarang < pinTerkunciSampai) {
+                    Toast.makeText(this, "Terlalu banyak percobaan. Coba lagi beberapa menit lagi.", Toast.LENGTH_LONG).show()
+                } else if (pinInput.text.toString() == pinHariIni()) {
+                    pinSalah = 0
+                    activeWebView?.stopLoading()
+                    browserOpen = false
+                    examDone = false
+                    allowedBases = emptySet()
+                    stopExamLock()
+                    leaveImmersiveMode()
+                } else {
+                    pinSalah++
+                    if (pinSalah >= 5) {
+                        pinSalah = 0
+                        pinTerkunciSampai = sekarang + 5 * 60 * 1000L
+                        Toast.makeText(this, "PIN salah 5 kali. Dikunci selama 5 menit.", Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(this, "PIN salah", Toast.LENGTH_SHORT).show()
+                    }
+                }
             }.show()
     }
 
@@ -326,10 +428,13 @@ private fun ExamGuardApp(
     startUrl: String,
     browserOpen: Boolean,
     pinned: Boolean,
+    examDone: Boolean,
     onOpen: (String) -> Unit,
     onExit: () -> Unit,
     onRequestPin: () -> Unit,
     onCheckPin: () -> Unit,
+    onPageUrl: (String?) -> Unit,
+    onCloseApp: () -> Unit,
     onWebViewCreated: (WebView) -> Unit,
     onWebViewDestroyed: (WebView) -> Unit,
     isHostAllowed: (String) -> Boolean,
@@ -337,8 +442,8 @@ private fun ExamGuardApp(
     var url by rememberSaveable { mutableStateOf(initialUrl) }
 
     // Selama ujian, cek terus apakah penguncian layar masih aktif.
-    LaunchedEffect(browserOpen) {
-        if (browserOpen) {
+    LaunchedEffect(browserOpen, examDone) {
+        if (browserOpen && !examDone) {
             while (true) {
                 onCheckPin()
                 delay(600)
@@ -352,10 +457,13 @@ private fun ExamGuardApp(
             onUrlChange = { url = it },
             onConnect = { onOpen(url) }
         )
+    } else if (examDone) {
+        FinishedScreen(onClose = onCloseApp)
     } else {
         ExamBrowserScreen(
             startUrl = startUrl,
             pinned = pinned,
+            onPageUrl = onPageUrl,
             onExit = onExit,
             onRequestPin = onRequestPin,
             onWebViewCreated = onWebViewCreated,
@@ -463,22 +571,23 @@ private fun SetupScreen(
             Spacer(Modifier.height(22.dp))
             Text(
                 "EXAM CBT",
-                fontSize = 26.sp,
+                fontSize = 30.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 3.sp,
+                letterSpacing = 4.sp,
                 color = Color.White
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                "Ujian lebih fokus. Akses lebih terarah.",
+                "SMAN 1 Gondang",
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
+		fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
                 color = Color.White.copy(alpha = 0.95f)
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "Secure exam browser for your school platform",
+                "Ujian lebih fokus. Akses lebih terarah",
                 style = MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center,
                 color = Color.White.copy(alpha = 0.65f)
@@ -540,9 +649,49 @@ private fun SetupScreen(
             Spacer(Modifier.height(24.dp))
             Text(
                 "Berani Jujur • Berani Bertanggung Jawab",
+                "Regrets",
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White.copy(alpha = 0.7f)
             )
+        }
+    }
+}
+
+@Composable
+private fun FinishedScreen(onClose: () -> Unit) {
+    GradientBackground {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+                .padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            LogoBadge(96)
+            Spacer(Modifier.height(24.dp))
+            Text(
+                "Ujian selesai",
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Terima kasih. Anda sudah bisa menutup aplikasi.",
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                color = Color.White.copy(alpha = 0.8f)
+            )
+            Spacer(Modifier.height(28.dp))
+            Button(
+                onClick = onClose,
+                modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth().height(54.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = DeepBlue)
+            ) {
+                Text("TUTUP APLIKASI", fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            }
         }
     }
 }
@@ -592,6 +741,7 @@ private fun LockOverlay(onRequestPin: () -> Unit) {
 private fun ExamBrowserScreen(
     startUrl: String,
     pinned: Boolean,
+    onPageUrl: (String?) -> Unit,
     onExit: () -> Unit,
     onRequestPin: () -> Unit,
     onWebViewCreated: (WebView) -> Unit,
@@ -603,6 +753,8 @@ private fun ExamBrowserScreen(
     var currentUrl by remember { mutableStateOf(startUrl) }
     var blockedMessage by remember { mutableStateOf("") }
     var webView by remember { mutableStateOf<WebView?>(null) }
+    var tapCount by remember { mutableIntStateOf(0) }
+    var lastTap by remember { mutableStateOf(0L) }
 
     Column(Modifier.fillMaxSize().background(BarColor).systemBarsPadding()) {
         Row(
@@ -613,7 +765,22 @@ private fun ExamBrowserScreen(
         ) {
             ShieldLogo(Modifier.size(24.dp), shieldColor = Color.White, checkColor = BarColor)
             Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        val now = System.currentTimeMillis()
+                        tapCount = if (now - lastTap < 1500) tapCount + 1 else 1
+                        lastTap = now
+                        if (tapCount >= 7) {
+                            tapCount = 0
+                            onExit()
+                        }
+                    }
+            ) {
                 Text(
                     "EXAM CBT",
                     fontSize = 12.sp,
@@ -636,16 +803,6 @@ private fun ExamBrowserScreen(
                         maxLines = 1
                     )
                 }
-            }
-            OutlinedButton(
-                onClick = onExit,
-                shape = RoundedCornerShape(50),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                modifier = Modifier.height(34.dp)
-            ) {
-                Text("Akhiri", fontSize = 13.sp)
             }
         }
 
@@ -733,6 +890,16 @@ private fun ExamBrowserScreen(
                                     return true
                                 }
                                 return false
+                            }
+
+                            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                                super.doUpdateVisitedHistory(view, url, isReload)
+                                onPageUrl(url)
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                onPageUrl(url)
                             }
 
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
