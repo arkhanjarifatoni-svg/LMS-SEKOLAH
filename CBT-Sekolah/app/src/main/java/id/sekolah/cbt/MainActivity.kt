@@ -648,7 +648,7 @@ private fun SetupScreen(
 
             Spacer(Modifier.height(24.dp))
             Text(
-                "Berani Jujur • Berani Bertanggung Jawab • Regrets ",
+                "Berani Jujur • Berani Bertanggung Jawab",
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White.copy(alpha = 0.7f)
             )
