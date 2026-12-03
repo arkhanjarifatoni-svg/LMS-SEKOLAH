@@ -576,18 +576,18 @@ private fun SetupScreen(
                 letterSpacing = 4.sp,
                 color = Color.White
             )
-            Spacer(Modifier.height(35.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
-                "SMAN 1 DAWARBLANDONG",
+                "Ujian lebih fokus. Akses lebih terarah.",
                 style = MaterialTheme.typography.titleSmall,
-		fontSize = 20.sp,
+				fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
                 color = Color.White.copy(alpha = 0.95f)
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "Ujian lebih fokus. Akses lebih terarah",
+                "Secure exam browser for your school platform",
                 style = MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center,
                 color = Color.White.copy(alpha = 0.65f)
