@@ -652,6 +652,12 @@ private fun SetupScreen(
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White.copy(alpha = 0.7f)
             )
+			Spacer(Modifier.height(6.dp))
+			Text(
+    			"Regrets",
+    			style = MaterialTheme.typography.labelSmall,
+    			color = Color.White.copy(alpha = 0.7f)
+			)
         }
     }
 }
