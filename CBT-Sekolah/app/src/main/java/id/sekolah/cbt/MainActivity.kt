@@ -576,9 +576,9 @@ private fun SetupScreen(
                 letterSpacing = 4.sp,
                 color = Color.White
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(35.dp))
             Text(
-                "SMAN 1 Gondang",
+                "SMAN 1 DAWARBLANDONG",
                 style = MaterialTheme.typography.titleSmall,
 		fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
